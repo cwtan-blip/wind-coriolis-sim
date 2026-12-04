@@ -1,0 +1,1453 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>氣壓梯度力、科氏力與風場演變模擬器</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #F8FAFC;
+      --bg-panel: #FFFFFF;
+      --ink-primary: #0F172A;
+      --ink-secondary: #475569;
+      --border-strong: #CBD5E1;
+      --color-pgf: #DC2626;
+      --color-cor: #059669;
+      --color-wind: #2563EB;
+      --color-fric: #D97706;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    .font-mono-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Custom Range Slider for Precision & Touch Target */
+    input[type="range"].bauhaus-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+      height: 28px;
+    }
+
+    input[type="range"].bauhaus-slider::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #E2E8F0;
+      border: 1px solid #CBD5E1;
+    }
+
+    input[type="range"].bauhaus-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #0F172A;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+      margin-top: -8px;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+
+    input[type="range"].bauhaus-slider:hover::-webkit-slider-thumb,
+    input[type="range"].bauhaus-slider:active::-webkit-slider-thumb {
+      transform: scale(1.14);
+      background: #2563EB;
+    }
+
+    input[type="range"].bauhaus-slider::-moz-range-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #E2E8F0;
+      border: 1px solid #CBD5E1;
+    }
+
+    input[type="range"].bauhaus-slider::-moz-range-thumb {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #0F172A;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+
+    /* Hide number input spinners for clean layout */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      opacity: 1;
+    }
+
+    /* Desktop/Laptop (>= 768px) single-screen 50%/50% no-scroll lock */
+    @media (min-width: 768px) {
+      html, body {
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+    }
+
+    /* Compact mode automatically applied on shorter viewports (e.g. Gemini preview / 720p projectors) */
+    @media (min-width: 768px) and (max-height: 760px) {
+      .compact-panel {
+        padding-top: 0.35rem !important;
+        padding-bottom: 0.35rem !important;
+        gap: 0.3rem !important;
+      }
+      .compact-card {
+        padding-top: 0.25rem !important;
+        padding-bottom: 0.25rem !important;
+      }
+      .compact-slider {
+        height: 20px !important;
+      }
+      .compact-hide-sub {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
+
+  <!-- Main Responsive Container: Narrow Mobile (<768px) Stacked | Laptop/Desktop (>=768px) 50% / 50% Split -->
+  <div class="flex flex-col md:grid md:grid-cols-2 w-full md:h-screen md:h-[100dvh] md:overflow-hidden">
+
+    <!-- RIGHT VISUALIZATION CANVAS (Sticky top on Narrow Mobile, Right 50% on Laptop/Desktop) -->
+    <main class="order-1 md:order-2 w-full h-[46vh] min-h-[310px] md:h-full sticky top-0 md:static z-20 bg-slate-50 border-b-2 md:border-b-0 md:border-l-2 border-slate-300 flex flex-col overflow-hidden">
+      
+      <!-- Top Floating Status Banner inside Canvas Header -->
+      <div class="flex items-center justify-between px-3 sm:px-4 py-1 bg-white/95 backdrop-blur border-b border-slate-200 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+          <span id="statusBadge" class="text-xs sm:text-sm font-bold tracking-wide text-slate-800 truncate">
+            高空地轉風模擬中
+          </span>
+        </div>
+        <div class="flex items-center gap-2 text-xs font-mono-num text-slate-600 shrink-0">
+          <span>時間 <strong id="hudTime" class="text-slate-900">0.0 hr</strong></span>
+          <span class="hidden xl:inline text-slate-300">|</span>
+          <span class="hidden xl:inline">ρ = <strong class="text-slate-900">1.225</strong> kg/m³</span>
+        </div>
+      </div>
+
+      <!-- Interactive Canvas Container -->
+      <div id="canvasWrapper" class="relative flex-1 w-full h-full overflow-hidden">
+        <canvas id="simCanvas" class="block w-full h-full"></canvas>
+
+        <!-- Bottom-Left Compact Legend Overlay (High Contrast for Presentation) -->
+        <div class="absolute bottom-2 left-2 bg-white/95 backdrop-blur-sm border-2 border-slate-800 rounded-lg px-2 py-1 shadow-md pointer-events-none">
+          <div class="grid grid-cols-2 gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-bold">
+            <div class="flex items-center gap-1 text-red-700">
+              <span class="inline-block w-3 h-1.5 rounded bg-red-600"></span>
+              <span>氣壓梯度力</span>
+            </div>
+            <div class="flex items-center gap-1 text-emerald-700">
+              <span class="inline-block w-3 h-1.5 rounded bg-emerald-600"></span>
+              <span>科氏力</span>
+            </div>
+            <div class="flex items-center gap-1 text-blue-700">
+              <span class="inline-block w-3 h-1.5 rounded bg-blue-600"></span>
+              <span>風速向量</span>
+            </div>
+            <div id="legendFrictionRow" class="flex items-center gap-1 text-amber-700 opacity-35 transition-opacity">
+              <span class="inline-block w-3 h-1.5 rounded bg-amber-600"></span>
+              <span>摩擦力</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- LEFT CONTROL PANEL (50% width on >=768px, single-screen flex layout without scrollbar) -->
+    <aside class="compact-panel order-2 md:order-1 w-full md:h-full bg-white flex flex-col justify-between px-3 sm:px-4 py-2 gap-1.5 overflow-visible md:overflow-hidden">
+      
+      <!-- 1. Header & Title -->
+      <header class="border-b-2 border-slate-900 pb-1 flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="inline-block px-1.5 py-0.2 text-[10px] font-extrabold uppercase tracking-wider bg-slate-900 text-white rounded">地科互動教學</span>
+            <span class="text-[11px] font-semibold text-slate-500 truncate">方案 A：嚴格線性比例尺</span>
+          </div>
+          <h1 class="text-[clamp(14px,1.35vw,19px)] font-black tracking-tight text-slate-900 leading-tight truncate">
+            氣壓梯度力、科氏力與風場演變模擬器
+          </h1>
+        </div>
+        <button id="btnInfoModal" type="button" class="shrink-0 px-2 py-0.5 text-xs font-bold rounded-lg border-2 border-slate-300 text-slate-700 hover:border-slate-900 hover:text-slate-900 transition cursor-pointer">
+          物理說明
+        </button>
+      </header>
+
+      <!-- 2. Wind Mode (3 Options) & Hemisphere Toggle -->
+      <section class="flex flex-col gap-1 shrink-0">
+        <!-- 1. Wind Mode: Aloft vs Sea Surface (Low Friction) vs Land Surface (High Friction) -->
+        <div class="compact-card bg-slate-50 border border-slate-300 rounded-xl px-2 py-1.5">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">1. 風場高度與地表摩擦條件</span>
+            <span id="frictionCoeffBadge" class="text-[11px] font-mono-num font-bold text-slate-500">無摩擦 (k = 0)</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="風場模式切換">
+            <button type="button" id="modeAloft" data-mode="aloft"
+              class="mode-btn py-1 px-1 rounded-lg text-[11px] sm:text-xs font-bold border-2 border-slate-900 bg-slate-900 text-white shadow-sm transition cursor-pointer leading-tight">
+              高空風<span class="block text-[10px] font-normal opacity-90">(無摩擦)</span>
+            </button>
+            <button type="button" id="modeSea" data-mode="sea"
+              class="mode-btn py-1 px-1 rounded-lg text-[11px] sm:text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer leading-tight">
+              海上地面風<span class="block text-[10px] font-normal opacity-85">(摩擦力小)</span>
+            </button>
+            <button type="button" id="modeLand" data-mode="land"
+              class="mode-btn py-1 px-1 rounded-lg text-[11px] sm:text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer leading-tight">
+              陸地上地面風<span class="block text-[10px] font-normal opacity-85">(摩擦力大)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Hemisphere Toggle -->
+        <div class="compact-card bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1 flex items-center justify-between gap-2">
+          <span class="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider whitespace-nowrap">2. 半球選擇</span>
+          <div class="grid grid-cols-2 gap-1.5 flex-1 max-w-[320px]" role="group" aria-label="南北半球切換">
+            <button type="button" id="hemiNorth" data-hemi="north"
+              class="hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition cursor-pointer">
+              北半球 (向右偏)
+            </button>
+            <button type="button" id="hemiSouth" data-hemi="south"
+              class="hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer">
+              南半球 (向左偏)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Single-Row Sliders + Numeric Inputs (No Wrapping) -->
+      <section class="compact-card bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 flex flex-col gap-1 shrink-0">
+        
+        <!-- Isobar Spacing Control Row -->
+        <div>
+          <div class="flex items-center flex-nowrap gap-2">
+            <label for="spacingSlider" class="text-xs font-extrabold text-slate-800 whitespace-nowrap shrink-0">
+              等壓線間距
+            </label>
+            <input id="spacingSlider" type="range" min="150" max="750" step="10" value="300"
+              class="bauhaus-slider compact-slider flex-1 min-w-0" />
+            <div class="flex items-center gap-1 shrink-0">
+              <input id="spacingInput" type="number" min="150" max="750" step="10" value="300"
+                aria-label="等壓線間距數值"
+                class="w-16 px-1.5 py-0.5 text-right font-mono-num text-xs font-bold bg-white border-2 border-slate-400 rounded-lg focus:outline-none focus:border-blue-600" />
+              <span class="text-xs font-bold text-slate-600 whitespace-nowrap">km</span>
+            </div>
+          </div>
+          <div class="compact-hide-sub flex justify-between text-[10px] font-semibold text-slate-500 px-0.5">
+            <span>150 km (最密・梯度大)</span>
+            <span>ΔP = 4 hPa</span>
+            <span>750 km (最疏・梯度小)</span>
+          </div>
+        </div>
+
+        <hr class="border-slate-200" />
+
+        <!-- Latitude Control Row (5° to 85°, Default 45°) -->
+        <div>
+          <div class="flex items-center flex-nowrap gap-2">
+            <label for="latSlider" class="text-xs font-extrabold text-slate-800 whitespace-nowrap shrink-0">
+              所在緯度
+            </label>
+            <input id="latSlider" type="range" min="5" max="85" step="1" value="45"
+              class="bauhaus-slider compact-slider flex-1 min-w-0" />
+            <div class="flex items-center gap-1 shrink-0">
+              <input id="latInput" type="number" min="5" max="85" step="1" value="45"
+                aria-label="緯度數值"
+                class="w-16 px-1.5 py-0.5 text-right font-mono-num text-xs font-bold bg-white border-2 border-slate-400 rounded-lg focus:outline-none focus:border-blue-600" />
+              <span class="text-xs font-bold text-slate-600 whitespace-nowrap">°</span>
+            </div>
+          </div>
+          <div class="compact-hide-sub flex justify-between text-[10px] font-semibold text-slate-500 px-0.5">
+            <span>5° (低緯)</span>
+            <span>45° (中緯)</span>
+            <span>85° (高緯)</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Playback Controls & Speed Selector -->
+      <section class="flex items-center justify-between gap-1.5 bg-slate-900 text-white rounded-xl px-2.5 py-1 shrink-0">
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btnPlayPause"
+            class="min-w-[88px] py-1 px-2 rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-extrabold text-xs tracking-wide shadow transition cursor-pointer">
+            ⏸ 暫停
+          </button>
+          <button type="button" id="btnReset"
+            class="py-1 px-2 rounded-lg bg-slate-700 hover:bg-slate-600 active:bg-slate-800 text-white font-bold text-xs transition cursor-pointer">
+            ↺ 重置
+          </button>
+          <button type="button" id="btnEquilibrium"
+            class="py-1 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 active:bg-emerald-800 text-white font-bold text-xs transition cursor-pointer"
+            title="直接跳至最終力平衡狀態">
+            ⚡ 平衡態
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1">
+          <span class="hidden sm:inline text-[10px] font-bold text-slate-400 mr-0.5">倍速</span>
+          <button type="button" data-speed="1" class="speed-btn px-1.5 py-0.5 rounded text-xs font-mono-num font-bold bg-white text-slate-900 cursor-pointer">1x</button>
+          <button type="button" data-speed="2" class="speed-btn px-1.5 py-0.5 rounded text-xs font-mono-num font-bold bg-slate-700 text-slate-200 hover:bg-slate-600 cursor-pointer">2x</button>
+          <button type="button" data-speed="4" class="speed-btn px-1.5 py-0.5 rounded text-xs font-mono-num font-bold bg-slate-700 text-slate-200 hover:bg-slate-600 cursor-pointer">4x</button>
+        </div>
+      </section>
+
+      <!-- 5. Real-Time Physical Readouts Grid -->
+      <section class="grid grid-cols-3 gap-1 shrink-0">
+        <!-- Pressure Gradient -->
+        <div class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+          <div class="text-[10px] font-bold text-slate-500 truncate">水平氣壓梯度</div>
+          <div class="font-mono-num text-xs font-extrabold text-slate-900">
+            <span id="valGrad">1.33</span> <span class="text-[10px] font-semibold text-slate-500">hPa/100km</span>
+          </div>
+        </div>
+
+        <!-- PGF Acceleration -->
+        <div class="bg-red-50/70 border border-red-200 rounded-lg px-2 py-1">
+          <div class="text-[10px] font-bold text-red-700 truncate">氣壓梯度力 (a_PGF)</div>
+          <div class="font-mono-num text-xs font-extrabold text-red-700">
+            <span id="valPGF">1.09e-3</span> <span class="text-[10px] font-semibold">m/s²</span>
+          </div>
+        </div>
+
+        <!-- Coriolis Acceleration -->
+        <div class="bg-emerald-50/70 border border-emerald-200 rounded-lg px-2 py-1">
+          <div class="text-[10px] font-bold text-emerald-700 truncate">科氏力 (a_Co)</div>
+          <div class="font-mono-num text-xs font-extrabold text-emerald-700">
+            <span id="valCor">0.00e+0</span> <span class="text-[10px] font-semibold">m/s²</span>
+          </div>
+        </div>
+
+        <!-- Wind Speed -->
+        <div class="bg-blue-50/80 border border-blue-200 rounded-lg px-2 py-1">
+          <div class="text-[10px] font-bold text-blue-700 truncate">當前風速 (平衡態)</div>
+          <div class="font-mono-num text-xs font-extrabold text-blue-700">
+            <span id="valWindSpeed">0.0</span> <span class="text-[10px] font-semibold">m/s</span>
+            <span class="text-[10px] font-normal text-slate-500">(<span id="valEqSpeed">10.6</span>)</span>
+          </div>
+        </div>
+
+        <!-- Wind Angle relative to Isobars -->
+        <div class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+          <div class="text-[10px] font-bold text-slate-500 truncate">與等壓線夾角 / 風向</div>
+          <div class="font-mono-num text-xs font-extrabold text-slate-900">
+            <span id="valIsobarAngle">90.0°</span> <span class="text-[10px] font-semibold text-slate-600" id="valCompass">南風</span>
+          </div>
+        </div>
+
+        <!-- Friction Acceleration / Coriolis Parameter -->
+        <div class="bg-amber-50/60 border border-amber-200 rounded-lg px-2 py-1">
+          <div id="labelSixthCard" class="text-[10px] font-bold text-amber-800 truncate">科氏參數 f</div>
+          <div class="font-mono-num text-xs font-extrabold text-amber-800">
+            <span id="valSixth">1.03e-4 s⁻¹</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Concise Pedagogical Observation Prompt -->
+      <footer class="bg-blue-50 border-l-4 border-blue-600 rounded-r-lg px-2 py-1 text-[11px] text-slate-700 leading-tight shrink-0">
+        <strong class="text-blue-900">教學觀察：</strong>
+        <span id="pedagogicalHint">
+          高空無摩擦時，科氏力最終與氣壓梯度力大小相等、方向相反，風向平行等壓線（地轉風）。
+        </span>
+      </footer>
+
+    </aside>
+  </div>
+
+  <!-- Pedagogical Physics Modal (Replaces alert() cleanly) -->
+  <div id="infoModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+    <div class="bg-white border-2 border-slate-900 rounded-2xl max-w-lg w-full p-5 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+        <h2 class="text-lg font-black text-slate-900">物理模型與運算常數說明</h2>
+        <button id="btnCloseModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm cursor-pointer">✕ 關閉</button>
+      </div>
+      <div class="mt-3 space-y-2.5 text-sm text-slate-700 leading-relaxed">
+        <p><strong>1. 真實物理常數：</strong>採用國際標準大氣海平面空氣密度 <code class="font-mono-num bg-slate-100 px-1 rounded">ρ = 1.225 kg/m³</code>、地球自轉角速度 <code class="font-mono-num bg-slate-100 px-1 rounded">Ω = 7.2921×10⁻⁵ rad/s</code>，相鄰等壓線氣壓差固定為 <code class="font-mono-num bg-slate-100 px-1 rounded">ΔP = 4 hPa</code>。</p>
+        <p><strong>2. 三種摩擦條件對照：</strong>高空風（<code class="font-mono-num bg-slate-100 px-1 rounded">k = 0</code>）達二力平衡，風向平行等壓線；海上地面風（<code class="font-mono-num bg-slate-100 px-1 rounded">k = 2.2×10⁻⁵ s⁻¹</code>）海面平滑、摩擦力小，風速較快且斜穿等壓線約 12°–20°；陸地上地面風（<code class="font-mono-num bg-slate-100 px-1 rounded">k = 6.5×10⁻⁵ s⁻¹</code>）地表粗糙、摩擦力大，風速顯著減慢且斜穿等壓線約 30°–45°。</p>
+        <p><strong>3. 方案 A 嚴格線性比例尺：</strong>氣壓梯度力、科氏力與摩擦力共用同一組固定加速度比例尺，確保平衡態時箭頭視覺長度精準呈現力平衡關係。</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. PHYSICAL CONSTANTS & SIMULATION STATE
+      // =========================================================================
+      const RHO = 1.225;                  // kg/m^3 (ISA sea-level air density)
+      const OMEGA = 7.2921e-5;            // rad/s (Earth angular velocity)
+      const DELTA_P = 400;                // Pa (4 hPa between adjacent isobars)
+
+      // Guldberg-Mohn linear friction coefficients (s^-1)
+      const FRICTION_COEFFS = {
+        aloft: 0,
+        sea: 2.2e-5,    // Smooth ocean surface (small friction -> smaller cross-isobar angle, faster wind)
+        land: 6.5e-5    // Rough land surface (large friction -> larger cross-isobar angle, slower wind)
+      };
+
+      // Strict Linear Scale Anchors (Scheme A)
+      const A_MAX_REF = DELTA_P / (RHO * 150000);
+      // Use standard mid-latitude (35°) strong gradient (150 km) as the full-scale wind reference (~26 m/s)
+      // so mid-latitude (45°) winds (~10–25 m/s) render as large, bold, unmistakable arrows!
+      const F_MID_REF = 2 * OMEGA * Math.sin((35 * Math.PI) / 180);
+      const V_MAX_REF = A_MAX_REF / F_MID_REF;
+
+      const state = {
+        mode: 'aloft',          // 'aloft' | 'sea' | 'land'
+        hemisphere: 'north',    // 'north' | 'south'
+        spacingKm: 300,         // 150 to 750 km
+        latitude: 45,           // 5 to 85 degrees
+        isPlaying: true,
+        speedMultiplier: 1,
+
+        vx: 0,
+        vy: 0,
+        simTimeSec: 0,
+
+        trail: [],
+        lastTrailRecordTime: -999
+      };
+
+      // =========================================================================
+      // 2. DOM ELEMENT REFERENCES
+      // =========================================================================
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+      const canvasWrapper = document.getElementById('canvasWrapper');
+
+      const spacingSlider = document.getElementById('spacingSlider');
+      const spacingInput = document.getElementById('spacingInput');
+      const latSlider = document.getElementById('latSlider');
+      const latInput = document.getElementById('latInput');
+
+      const modeAloftBtn = document.getElementById('modeAloft');
+      const modeSeaBtn = document.getElementById('modeSea');
+      const modeLandBtn = document.getElementById('modeLand');
+      const frictionCoeffBadge = document.getElementById('frictionCoeffBadge');
+
+      const hemiNorthBtn = document.getElementById('hemiNorth');
+      const hemiSouthBtn = document.getElementById('hemiSouth');
+
+      const btnPlayPause = document.getElementById('btnPlayPause');
+      const btnReset = document.getElementById('btnReset');
+      const btnEquilibrium = document.getElementById('btnEquilibrium');
+      const speedBtns = document.querySelectorAll('.speed-btn');
+
+      // Readouts
+      const statusDot = document.getElementById('statusDot');
+      const statusBadge = document.getElementById('statusBadge');
+      const hudTime = document.getElementById('hudTime');
+      const legendFrictionRow = document.getElementById('legendFrictionRow');
+
+      const valGrad = document.getElementById('valGrad');
+      const valPGF = document.getElementById('valPGF');
+      const valCor = document.getElementById('valCor');
+      const valWindSpeed = document.getElementById('valWindSpeed');
+      const valEqSpeed = document.getElementById('valEqSpeed');
+      const valIsobarAngle = document.getElementById('valIsobarAngle');
+      const valCompass = document.getElementById('valCompass');
+      const labelSixthCard = document.getElementById('labelSixthCard');
+      const valSixth = document.getElementById('valSixth');
+      const pedagogicalHint = document.getElementById('pedagogicalHint');
+
+      // Modal
+      const infoModal = document.getElementById('infoModal');
+      const btnInfoModal = document.getElementById('btnInfoModal');
+      const btnCloseModal = document.getElementById('btnCloseModal');
+
+      // =========================================================================
+      // 3. PHYSICS CALCULATIONS & RK4 INTEGRATOR
+      // =========================================================================
+      function getPhysicsParams() {
+        const dnMeters = state.spacingKm * 1000;
+        const aPGF = DELTA_P / (RHO * dnMeters);
+
+        const latRad = (state.latitude * Math.PI) / 180;
+        const fMag = 2 * OMEGA * Math.sin(latRad);
+        const hemiSign = state.hemisphere === 'north' ? 1 : -1;
+        const fSigned = hemiSign * fMag;
+
+        let vEqX = 0;
+        let vEqY = 0;
+        const kFric = FRICTION_COEFFS[state.mode] || 0;
+
+        if (state.mode === 'aloft') {
+          vEqX = aPGF / fSigned;
+          vEqY = 0;
+        } else {
+          // Ekman / Guldberg-Mohn linear friction balance
+          const denom = fSigned * fSigned + kFric * kFric;
+          vEqX = (aPGF * fSigned) / denom;
+          vEqY = (aPGF * kFric) / denom;
+        }
+
+        const vEqMag = Math.hypot(vEqX, vEqY);
+        return { aPGF, fMag, fSigned, kFric, vEqX, vEqY, vEqMag };
+      }
+
+      function computeAccelerations(vx, vy, params) {
+        const { aPGF, fSigned, kFric, vEqX, vEqY } = params;
+
+        const axPGF = 0;
+        const ayPGF = aPGF;
+
+        const axCor = fSigned * vy;
+        const ayCor = -fSigned * vx;
+
+        let axFric = 0;
+        let ayFric = 0;
+        let axDamp = 0;
+        let ayDamp = 0;
+
+        if (state.mode !== 'aloft') {
+          axFric = -kFric * vx;
+          ayFric = -kFric * vy;
+        } else {
+          const gamma = 0.55 * params.fMag;
+          axDamp = -gamma * (vx - vEqX);
+          ayDamp = -gamma * (vy - vEqY);
+        }
+
+        const axTotal = axPGF + axCor + axFric + axDamp;
+        const ayTotal = ayPGF + ayCor + ayFric + ayDamp;
+
+        return {
+          axPGF, ayPGF,
+          axCor, ayCor,
+          axFric, ayFric,
+          axTotal, ayTotal
+        };
+      }
+
+      function stepRK4(dtSimSec) {
+        const params = getPhysicsParams();
+
+        const k1 = computeAccelerations(state.vx, state.vy, params);
+        const k2 = computeAccelerations(
+          state.vx + 0.5 * dtSimSec * k1.axTotal,
+          state.vy + 0.5 * dtSimSec * k1.ayTotal,
+          params
+        );
+        const k3 = computeAccelerations(
+          state.vx + 0.5 * dtSimSec * k2.axTotal,
+          state.vy + 0.5 * dtSimSec * k2.ayTotal,
+          params
+        );
+        const k4 = computeAccelerations(
+          state.vx + dtSimSec * k3.axTotal,
+          state.vy + dtSimSec * k3.ayTotal,
+          params
+        );
+
+        state.vx += (dtSimSec / 6) * (k1.axTotal + 2 * k2.axTotal + 2 * k3.axTotal + k4.axTotal);
+        state.vy += (dtSimSec / 6) * (k1.ayTotal + 2 * k2.ayTotal + 2 * k3.ayTotal + k4.ayTotal);
+        state.simTimeSec += dtSimSec;
+
+        const recordInterval = Math.max(120, 0.045 / params.fMag);
+        if (state.simTimeSec - state.lastTrailRecordTime >= recordInterval) {
+          state.trail.push({ vx: state.vx, vy: state.vy });
+          state.lastTrailRecordTime = state.simTimeSec;
+          if (state.trail.length > 420) {
+            state.trail.shift();
+          }
+        }
+      }
+
+      // =========================================================================
+      // 4. RESET & PARAMETER CHANGE HANDLERS (Auto-Reset + Clear Trail + Replay)
+      // =========================================================================
+      function resetAndReplay() {
+        state.vx = 0;
+        state.vy = 0;
+        state.simTimeSec = 0;
+        state.trail = [{ vx: 0, vy: 0 }];
+        state.lastTrailRecordTime = 0;
+        state.isPlaying = true;
+        updatePlayButtonUI();
+        updateReadouts();
+      }
+
+      function jumpToEquilibrium() {
+        const params = getPhysicsParams();
+        state.vx = params.vEqX;
+        state.vy = params.vEqY;
+        state.simTimeSec = Math.round((4.5 / params.fMag) / 360) * 360;
+        state.isPlaying = false;
+        updatePlayButtonUI();
+        updateReadouts();
+      }
+
+      function updatePlayButtonUI() {
+        if (state.isPlaying) {
+          btnPlayPause.textContent = '⏸ 暫停';
+          btnPlayPause.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
+          btnPlayPause.classList.add('bg-blue-600', 'hover:bg-blue-500');
+          statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0';
+        } else {
+          btnPlayPause.textContent = '▶ 繼續播放';
+          btnPlayPause.classList.remove('bg-blue-600', 'hover:bg-blue-500');
+          btnPlayPause.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+          statusDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0';
+        }
+      }
+
+      function setMode(newMode) {
+        state.mode = newMode;
+        const activeClass = 'mode-btn py-1 px-1 rounded-lg text-[11px] sm:text-xs font-bold border-2 border-slate-900 bg-slate-900 text-white shadow-sm transition cursor-pointer leading-tight';
+        const inactiveClass = 'mode-btn py-1 px-1 rounded-lg text-[11px] sm:text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer leading-tight';
+
+        modeAloftBtn.className = newMode === 'aloft' ? activeClass : inactiveClass;
+        modeSeaBtn.className = newMode === 'sea' ? activeClass : inactiveClass;
+        modeLandBtn.className = newMode === 'land' ? activeClass : inactiveClass;
+
+        if (newMode === 'aloft') {
+          legendFrictionRow.classList.add('opacity-35');
+          frictionCoeffBadge.textContent = '無摩擦 (k = 0)';
+          pedagogicalHint.textContent = '高空無摩擦時，科氏力最終與氣壓梯度力大小相等、方向相反，風向平行等壓線（夾角 0° 地轉風）。';
+        } else if (newMode === 'sea') {
+          legendFrictionRow.classList.remove('opacity-35');
+          frictionCoeffBadge.textContent = '小摩擦 k = 2.2e-5 s⁻¹';
+          pedagogicalHint.textContent = '海面較平滑、摩擦力小，風速僅略減，科氏力仍較大，最終風向斜穿等壓線偏向低壓區的角度較小（中緯約 12°）。';
+        } else {
+          legendFrictionRow.classList.remove('opacity-35');
+          frictionCoeffBadge.textContent = '大摩擦 k = 6.5e-5 s⁻¹';
+          pedagogicalHint.textContent = '陸地地形粗糙、摩擦力大，風速顯著減慢導致科氏力大幅縮小，風向更明顯斜穿等壓線偏向低壓區（中緯約 32°）。';
+        }
+        resetAndReplay();
+      }
+
+      function setHemisphere(newHemi) {
+        state.hemisphere = newHemi;
+        if (newHemi === 'north') {
+          hemiNorthBtn.className = 'hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition cursor-pointer';
+          hemiSouthBtn.className = 'hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer';
+        } else {
+          hemiSouthBtn.className = 'hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition cursor-pointer';
+          hemiNorthBtn.className = 'hemi-btn py-0.5 px-2 rounded-lg text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer';
+        }
+        resetAndReplay();
+      }
+
+      function setHemisphere(newHemi) {
+        state.hemisphere = newHemi;
+        if (newHemi === 'north') {
+          hemiNorthBtn.className = 'hemi-btn py-1 px-2 rounded-lg text-xs font-bold border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition cursor-pointer';
+          hemiSouthBtn.className = 'hemi-btn py-1 px-2 rounded-lg text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer';
+        } else {
+          hemiSouthBtn.className = 'hemi-btn py-1 px-2 rounded-lg text-xs font-bold border-2 border-blue-600 bg-blue-600 text-white shadow-sm transition cursor-pointer';
+          hemiNorthBtn.className = 'hemi-btn py-1 px-2 rounded-lg text-xs font-bold border-2 border-slate-300 bg-white text-slate-700 hover:border-slate-500 transition cursor-pointer';
+        }
+        resetAndReplay();
+      }
+
+      function clamp(val, min, max) {
+        return Math.min(Math.max(val, min), max);
+      }
+
+      // Bind Spacing Controls
+      spacingSlider.addEventListener('input', (e) => {
+        const val = clamp(parseInt(e.target.value, 10) || 300, 150, 750);
+        state.spacingKm = val;
+        spacingInput.value = val;
+        resetAndReplay();
+      });
+
+      spacingInput.addEventListener('change', (e) => {
+        const val = clamp(parseInt(e.target.value, 10) || 300, 150, 750);
+        state.spacingKm = val;
+        spacingSlider.value = val;
+        spacingInput.value = val;
+        resetAndReplay();
+      });
+
+      // Bind Latitude Controls (5° to 85°)
+      latSlider.addEventListener('input', (e) => {
+        const val = clamp(parseInt(e.target.value, 10) || 45, 5, 85);
+        state.latitude = val;
+        latInput.value = val;
+        resetAndReplay();
+      });
+
+      latInput.addEventListener('change', (e) => {
+        const val = clamp(parseInt(e.target.value, 10) || 45, 5, 85);
+        state.latitude = val;
+        latSlider.value = val;
+        latInput.value = val;
+        resetAndReplay();
+      });
+
+      // Mode & Hemisphere Buttons
+      modeAloftBtn.addEventListener('click', () => setMode('aloft'));
+      modeSeaBtn.addEventListener('click', () => setMode('sea'));
+      modeLandBtn.addEventListener('click', () => setMode('land'));
+      hemiNorthBtn.addEventListener('click', () => setHemisphere('north'));
+      hemiSouthBtn.addEventListener('click', () => setHemisphere('south'));
+
+      // Playback Buttons
+      btnPlayPause.addEventListener('click', () => {
+        state.isPlaying = !state.isPlaying;
+        updatePlayButtonUI();
+      });
+
+      btnReset.addEventListener('click', () => {
+        resetAndReplay();
+      });
+
+      btnEquilibrium.addEventListener('click', () => {
+        jumpToEquilibrium();
+      });
+
+      speedBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.speedMultiplier = parseInt(btn.dataset.speed, 10);
+          speedBtns.forEach((b) => {
+            b.className = 'speed-btn px-1.5 py-0.5 rounded text-xs font-mono-num font-bold bg-slate-700 text-slate-200 hover:bg-slate-600 cursor-pointer';
+          });
+          btn.className = 'speed-btn px-1.5 py-0.5 rounded text-xs font-mono-num font-bold bg-white text-slate-900 cursor-pointer';
+        });
+      });
+
+      // Modal Listeners
+      btnInfoModal.addEventListener('click', () => {
+        infoModal.classList.remove('hidden');
+        infoModal.classList.add('flex');
+      });
+      btnCloseModal.addEventListener('click', () => {
+        infoModal.classList.add('hidden');
+        infoModal.classList.remove('flex');
+      });
+      infoModal.addEventListener('click', (e) => {
+        if (e.target === infoModal) {
+          infoModal.classList.add('hidden');
+          infoModal.classList.remove('flex');
+        }
+      });
+
+      // =========================================================================
+      // 5. READOUTS & METEOROLOGICAL FORMATTING
+      // =========================================================================
+      function formatSci(num) {
+        if (Math.abs(num) < 1e-9) return '0.00e+0';
+        return num.toExponential(2);
+      }
+
+      function getCompassDirection(vx, vy) {
+        const speed = Math.hypot(vx, vy);
+        if (speed < 0.15) return '靜風';
+        const vecDeg = (Math.atan2(vy, vx) * 180) / Math.PI;
+        const fromDeg = (270 - vecDeg + 360) % 360;
+        const dirs = ['北風', '東北風', '東風', '東南風', '南風', '西南風', '西風', '西北風'];
+        const idx = Math.round(fromDeg / 45) % 8;
+        return dirs[idx];
+      }
+
+      function updateReadouts() {
+        const params = getPhysicsParams();
+        const acc = computeAccelerations(state.vx, state.vy, params);
+
+        const speed = Math.hypot(state.vx, state.vy);
+        const corMag = Math.hypot(acc.axCor, acc.ayCor);
+        const fricMag = Math.hypot(acc.axFric, acc.ayFric);
+
+        const gradHpaPer100Km = 4 / (state.spacingKm / 100);
+        valGrad.textContent = gradHpaPer100Km.toFixed(2);
+        valPGF.textContent = formatSci(params.aPGF);
+        valCor.textContent = formatSci(corMag);
+        valWindSpeed.textContent = speed.toFixed(1);
+        valEqSpeed.textContent = params.vEqMag.toFixed(1);
+
+        if (speed < 0.05) {
+          valIsobarAngle.textContent = '90.0°';
+        } else {
+          const angleRad = Math.atan2(Math.abs(state.vy), Math.abs(state.vx));
+          const angleDeg = (angleRad * 180) / Math.PI;
+          valIsobarAngle.textContent = `${angleDeg.toFixed(1)}°`;
+        }
+        valCompass.textContent = getCompassDirection(state.vx, state.vy);
+
+        if (state.mode !== 'aloft') {
+          labelSixthCard.textContent = state.mode === 'sea' ? '海上摩擦力 (a_Fric)' : '陸地摩擦力 (a_Fric)';
+          valSixth.textContent = `${formatSci(fricMag)} m/s²`;
+        } else {
+          labelSixthCard.textContent = '科氏參數 f';
+          valSixth.textContent = `${formatSci(params.fMag)} s⁻¹`;
+        }
+
+        const hours = state.simTimeSec / 3600;
+        hudTime.textContent = `${hours.toFixed(1)} hr`;
+
+        const modeLabels = {
+          aloft: '高空風（無摩擦）',
+          sea: '海上地面風（摩擦力小）',
+          land: '陸地上地面風（摩擦力大）'
+        };
+        const hemiText = state.hemisphere === 'north' ? `北緯 ${state.latitude}°` : `南緯 ${state.latitude}°`;
+        const isBalanced = Math.hypot(state.vx - params.vEqX, state.vy - params.vEqY) < Math.max(0.15, params.vEqMag * 0.012);
+        statusBadge.textContent = `${hemiText}・${modeLabels[state.mode]}${isBalanced ? '（已達力平衡）' : ''}`;
+      }
+
+      // =========================================================================
+      // 6. CANVAS RENDERING (THICK PRESENTATION ARROWS + COLLISION-FREE LABELS)
+      // =========================================================================
+      let canvasWidth = 600;
+      let canvasHeight = 500;
+
+      function resizeCanvas() {
+        const rect = canvasWrapper.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvasWidth = Math.max(300, rect.width);
+        canvasHeight = Math.max(260, rect.height);
+        canvas.width = Math.round(canvasWidth * dpr);
+        canvas.height = Math.round(canvasHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // Distance from point P to segment AB
+      function distToSegment(px, py, ax, ay, bx, by) {
+        const abx = bx - ax;
+        const aby = by - ay;
+        const lenSq = abx * abx + aby * aby;
+        if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+        let t = ((px - ax) * abx + (py - ay) * aby) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        const projX = ax + t * abx;
+        const projY = ay + t * aby;
+        return Math.hypot(px - projX, py - projY);
+      }
+
+      // Draw a bold, presentation-grade vector arrow with white halo outline
+      function drawBoldArrow(x1, y1, x2, y2, style) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 3) return;
+
+        const ux = dx / len;
+        const uy = dy / len;
+        const px = -uy; // perpendicular unit vector
+        const py = ux;
+
+        // Scale head smoothly if arrow is very short so it never distorts
+        const headLen = Math.min(style.headLen, len * 0.52);
+        const headWidth = Math.min(style.headWidth, len * 0.48);
+        const shaftEndX = x2 - ux * (headLen * 0.78);
+        const shaftEndY = y2 - uy * (headLen * 0.78);
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // 1. White Halo Outline (for maximum contrast over isobars & projector screens)
+        if (style.haloWidth > 0) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.lineWidth = style.haloWidth;
+
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(shaftEndX, shaftEndY);
+          ctx.stroke();
+
+          // Outer triangle halo
+          const hPad = (style.haloWidth - style.shaftWidth) * 0.65;
+          const tipX = x2 + ux * hPad;
+          const tipY = y2 + uy * hPad;
+          const baseCenterX = x2 - ux * headLen;
+          const baseCenterY = y2 - uy * headLen;
+          const halfW = headWidth * 0.5 + hPad;
+
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(baseCenterX + px * halfW, baseCenterY + py * halfW);
+          ctx.lineTo(baseCenterX - px * halfW, baseCenterY - py * halfW);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 2. Colored Shaft
+        ctx.strokeStyle = style.color;
+        ctx.fillStyle = style.color;
+        ctx.lineWidth = style.shaftWidth;
+        if (style.dashed) {
+          ctx.setLineDash([8, 6]);
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(shaftEndX, shaftEndY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 3. Colored Triangle Head
+        const baseX = x2 - ux * headLen;
+        const baseY = y2 - uy * headLen;
+        const halfHeadW = headWidth * 0.5;
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(baseX + px * halfHeadW, baseY + py * halfHeadW);
+        ctx.lineTo(baseX - px * halfHeadW, baseY - py * halfHeadW);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Collision-Free Label Placement Engine
+      function placeVectorLabels(originX, originY, vectors, placedBoxes) {
+        // vectors: array of { id, title, sub, color, tipX, tipY, shaftWidth, prefSide }
+        ctx.save();
+        ctx.font = '800 13px "Inter", "Noto Sans TC", sans-serif';
+
+        vectors.forEach((v) => {
+          const dx = v.tipX - originX;
+          const dy = v.tipY - originY;
+          const len = Math.hypot(dx, dy);
+          if (len < 14) return;
+
+          const ux = dx / len;
+          const uy = dy / len;
+          const nx = -uy;
+          const ny = ux;
+
+          const titleW = ctx.measureText(v.title).width;
+          ctx.font = '600 11px "JetBrains Mono", monospace';
+          const subW = v.sub ? ctx.measureText(v.sub).width : 0;
+          ctx.font = '800 13px "Inter", "Noto Sans TC", sans-serif';
+
+          const boxW = Math.max(titleW, subW) + 18;
+          const boxH = v.sub ? 36 : 24;
+
+          // Candidate positions around the arrow tip and mid-outer flank
+          const baseDist = 28 + v.shaftWidth;
+          const candidates = [
+            // 1. Beyond tip + preferred normal offset
+            {
+              cx: v.tipX + ux * (baseDist + boxW * 0.35) + nx * (v.prefSide * 18),
+              cy: v.tipY + uy * (baseDist + boxH * 0.4) + ny * (v.prefSide * 18)
+            },
+            // 2. Beyond tip - opposite normal offset
+            {
+              cx: v.tipX + ux * (baseDist + boxW * 0.35) - nx * (v.prefSide * 22),
+              cy: v.tipY + uy * (baseDist + boxH * 0.4) - ny * (v.prefSide * 22)
+            },
+            // 3. Flank side at 75% of arrow length (preferred side)
+            {
+              cx: originX + dx * 0.72 + nx * (v.prefSide * (baseDist + boxW * 0.45)),
+              cy: originY + dy * 0.72 + ny * (v.prefSide * (baseDist + boxH * 0.45))
+            },
+            // 4. Flank side at 75% of arrow length (opposite side)
+            {
+              cx: originX + dx * 0.72 - nx * (v.prefSide * (baseDist + boxW * 0.45)),
+              cy: originY + dy * 0.72 - ny * (v.prefSide * (baseDist + boxH * 0.45))
+            },
+            // 5. Straight outward along arrow direction
+            {
+              cx: v.tipX + ux * (baseDist + boxW * 0.48),
+              cy: v.tipY + uy * (baseDist + boxH * 0.55)
+            }
+          ];
+
+          let bestCand = candidates[0];
+          let bestScore = Infinity;
+
+          for (const cand of candidates) {
+            // Clamp inside canvas safe margins
+            const marginX = boxW * 0.5 + 10;
+            const marginY = boxH * 0.5 + 10;
+            const cx = clamp(cand.cx, marginX, canvasWidth - marginX);
+            const cy = clamp(cand.cy, marginY + 6, canvasHeight - marginY - 56);
+
+            let penalty = 0;
+
+            // Penalize proximity to EVERY active vector segment (using thickened shaft buffer)
+            for (const other of vectors) {
+              const otherLen = Math.hypot(other.tipX - originX, other.tipY - originY);
+              if (otherLen < 10) continue;
+              const dSeg = distToSegment(cx, cy, originX, originY, other.tipX, other.tipY);
+              const safeClearance = Math.hypot(boxW * 0.5, boxH * 0.5) + other.shaftWidth * 0.8 + 10;
+              if (dSeg < safeClearance) {
+                penalty += (safeClearance - dSeg) * 28;
+              }
+            }
+
+            // Penalize proximity to center air parcel
+            const dOrigin = Math.hypot(cx - originX, cy - originY);
+            if (dOrigin < 54) {
+              penalty += (54 - dOrigin) * 20;
+            }
+
+            // Penalize overlap with already placed label boxes
+            for (const pb of placedBoxes) {
+              const overlapX = Math.max(0, (boxW * 0.5 + pb.w * 0.5 + 8) - Math.abs(cx - pb.cx));
+              const overlapY = Math.max(0, (boxH * 0.5 + pb.h * 0.5 + 8) - Math.abs(cy - pb.cy));
+              if (overlapX > 0 && overlapY > 0) {
+                penalty += overlapX * overlapY * 5;
+              }
+            }
+
+            // Slight preference for staying reasonably close to its own tip
+            const distFromTip = Math.hypot(cx - v.tipX, cy - v.tipY);
+            penalty += distFromTip * 0.12;
+
+            if (penalty < bestScore) {
+              bestScore = penalty;
+              bestCand = { cx, cy };
+            }
+          }
+
+          placedBoxes.push({ cx: bestCand.cx, cy: bestCand.cy, w: boxW, h: boxH });
+
+          // Draw subtle leader dashed line if label sits far from arrow tip
+          const tipDist = Math.hypot(bestCand.cx - v.tipX, bestCand.cy - v.tipY);
+          if (tipDist > 34) {
+            ctx.save();
+            ctx.strokeStyle = v.color;
+            ctx.globalAlpha = 0.55;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(v.tipX, v.tipY);
+            ctx.lineTo(bestCand.cx, bestCand.cy);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Draw high-contrast badge
+          const left = bestCand.cx - boxW * 0.5;
+          const top = bestCand.cy - boxH * 0.5;
+
+          ctx.save();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+          ctx.strokeStyle = v.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(left, top, boxW, boxH, 7);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = v.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (v.sub) {
+            ctx.font = '800 13px "Inter", "Noto Sans TC", sans-serif';
+            ctx.fillText(v.title, bestCand.cx, bestCand.cy - 7);
+            ctx.fillStyle = '#334155';
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            ctx.fillText(v.sub, bestCand.cx, bestCand.cy + 8);
+          } else {
+            ctx.font = '800 13px "Inter", "Noto Sans TC", sans-serif';
+            ctx.fillText(v.title, bestCand.cx, bestCand.cy);
+          }
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      function renderCanvas() {
+        ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+
+        const params = getPhysicsParams();
+        const acc = computeAccelerations(state.vx, state.vy, params);
+
+        // Center origin nicely inside available canvas height (leaving room for bottom legend & scale bar)
+        const originX = canvasWidth * 0.5;
+        const originY = canvasHeight * 0.43;
+
+        // Safe maximum radius inside canvas so downward Coriolis & upward PGF never clip
+        const safeRadius = Math.min(canvasWidth * 0.40, canvasHeight * 0.34);
+
+        // -----------------------------------------------------------------------
+        // A. DRAW HORIZONTAL ISOBARS (Spacing visually reflects state.spacingKm)
+        // -----------------------------------------------------------------------
+        // Map spacingKm [150..750] to visual pixel gap linearly
+        const pxPer100Km = Math.max(13, Math.min(18, canvasHeight / 34));
+        const isobarGapPx = (state.spacingKm / 100) * pxPer100Km;
+
+        ctx.save();
+        const maxLines = Math.ceil(canvasHeight / isobarGapPx) + 2;
+        const basePressure = 1012; // hPa at center line
+
+        for (let i = -maxLines; i <= maxLines; i++) {
+          const y = originY + i * isobarGapPx;
+          if (y < -20 || y > canvasHeight + 20) continue;
+
+          // Top = Low Pressure (-4 hPa per step upward), Bottom = High Pressure (+4 hPa per step downward)
+          const pressure = basePressure + i * 4;
+
+          ctx.strokeStyle = i === 0 ? '#94A3B8' : '#CBD5E1';
+          ctx.lineWidth = i === 0 ? 2.2 : 1.6;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvasWidth, y);
+          ctx.stroke();
+
+          // Isobar Pressure Label on left edge
+          if (y > 22 && y < canvasHeight - 54) {
+            ctx.font = '700 11px "JetBrains Mono", monospace';
+            ctx.fillStyle = '#64748B';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(`${pressure} hPa`, 10, y - 3);
+          }
+        }
+
+        // High (H) and Low (L) Pressure Center Badges
+        // Top: Low Pressure (L)
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(originX - 72, 10, 144, 24, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '800 12px "Inter", "Noto Sans TC", sans-serif';
+        ctx.fillStyle = '#B91C1C';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('L 低氣壓區 (Low)', originX, 22);
+
+        // Bottom: High Pressure (H)
+        const highBadgeY = canvasHeight - 36;
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.12)';
+        ctx.strokeStyle = '#2563EB';
+        ctx.beginPath();
+        ctx.roundRect(originX - 72, highBadgeY, 144, 24, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#1D4ED8';
+        ctx.fillText('H 高氣壓區 (High)', originX, highBadgeY + 12);
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // B. COMPUTE STRICT LINEAR SCALE FACTORS (SCHEME A)
+        // -----------------------------------------------------------------------
+        // 1. Force Acceleration Scale: at steepest gradient (150 km), arrow length = safeRadius
+        const scaleForce = safeRadius / A_MAX_REF; // px per (m/s^2)
+
+        // 2. Wind Velocity Scale: strict linear scale anchored to mid-latitude full-scale reference
+        // so 45° winds are prominent and clear; cap tip at canvas edge only at extreme <10° low latitudes
+        const windMaxPx = safeRadius * 1.15;
+        const scaleWind = windMaxPx / V_MAX_REF; // px per (m/s)
+
+        // Helper: convert physical vector (vx, vy) where +y is UP into canvas coordinates (+y is DOWN)
+        const toCanvasTip = (px, py, scale) => ({
+          x: originX + px * scale,
+          y: originY - py * scale
+        });
+
+        // Clamped helper for wind vector tip so extreme low-latitude (<10°) winds stay visible inside canvas
+        const toClampedWindTip = (vx, vy, scale) => {
+          const rawX = originX + vx * scale;
+          const rawY = originY - vy * scale;
+          const pad = 28;
+          const maxLeft = pad;
+          const maxRight = canvasWidth - pad;
+          const maxTop = 38;
+          const maxBottom = canvasHeight - 84;
+          let tx = rawX;
+          let ty = rawY;
+          let clipped = false;
+          if (tx < maxLeft || tx > maxRight || ty < maxTop || ty > maxBottom) {
+            clipped = true;
+            const dx = rawX - originX;
+            const dy = rawY - originY;
+            let t = 1;
+            if (dx > 0) t = Math.min(t, (maxRight - originX) / dx);
+            if (dx < 0) t = Math.min(t, (maxLeft - originX) / dx);
+            if (dy > 0) t = Math.min(t, (maxBottom - originY) / dy);
+            if (dy < 0) t = Math.min(t, (maxTop - originY) / dy);
+            t = Math.max(0, t);
+            tx = originX + dx * t;
+            ty = originY + dy * t;
+          }
+          return { x: tx, y: ty, clipped };
+        };
+
+        // -----------------------------------------------------------------------
+        // C. DASHED EVOLUTION TRAJECTORY TRAIL (Wind Vector Tip Path)
+        // -----------------------------------------------------------------------
+        if (state.trail.length > 1) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(37, 99, 235, 0.45)';
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          state.trail.forEach((pt, idx) => {
+            const cPt = toClampedWindTip(pt.vx, pt.vy, scaleWind);
+            if (idx === 0) ctx.moveTo(cPt.x, cPt.y);
+            else ctx.lineTo(cPt.x, cPt.y);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // D. COMPUTE VECTOR ENDPOINTS & DRAW PRESENTATION-GRADE BOLD ARROWS
+        // -----------------------------------------------------------------------
+        const tipPGF = toCanvasTip(acc.axPGF, acc.ayPGF, scaleForce);
+        const tipCor = toCanvasTip(acc.axCor, acc.ayCor, scaleForce);
+        const tipFric = toCanvasTip(acc.axFric, acc.ayFric, scaleForce);
+        const tipWind = toClampedWindTip(state.vx, state.vy, scaleWind);
+
+        // Net force (PGF + Coriolis + Friction)
+        const netAx = acc.axPGF + acc.axCor + acc.axFric;
+        const netAy = acc.ayPGF + acc.ayCor + acc.ayFric;
+        const tipNet = toCanvasTip(netAx, netAy, scaleForce);
+
+        // 1. Net Force (Subtle dashed reference arrow, 4px width)
+        if (Math.hypot(netAx, netAy) > params.aPGF * 0.04) {
+          drawBoldArrow(originX, originY, tipNet.x, tipNet.y, {
+            color: '#64748B',
+            shaftWidth: 4,
+            headLen: 15,
+            headWidth: 13,
+            haloWidth: 7,
+            dashed: true
+          });
+        }
+
+        // 2. Surface Friction (Amber, 6px shaft, 19x16 head, 10px halo)
+        if (state.mode !== 'aloft' && Math.hypot(acc.axFric, acc.ayFric) > 1e-6) {
+          drawBoldArrow(originX, originY, tipFric.x, tipFric.y, {
+            color: '#D97706',
+            shaftWidth: 6,
+            headLen: 19,
+            headWidth: 16,
+            haloWidth: 10,
+            dashed: false
+          });
+        }
+
+        // 3. Coriolis Force (Emerald Green, 7.5px shaft, 22x19 head, 12px halo)
+        if (Math.hypot(acc.axCor, acc.ayCor) > 1e-6) {
+          drawBoldArrow(originX, originY, tipCor.x, tipCor.y, {
+            color: '#059669',
+            shaftWidth: 7.5,
+            headLen: 22,
+            headWidth: 19,
+            haloWidth: 12,
+            dashed: false
+          });
+        }
+
+        // 4. Pressure Gradient Force (Crimson Red, 7.5px shaft, 22x19 head, 12px halo)
+        drawBoldArrow(originX, originY, tipPGF.x, tipPGF.y, {
+          color: '#DC2626',
+          shaftWidth: 7.5,
+          headLen: 22,
+          headWidth: 19,
+          haloWidth: 12,
+          dashed: false
+        });
+
+        // 5. Wind Velocity Vector (Royal Blue, 9px shaft, 26x22 head, 14px halo)
+        if (Math.hypot(state.vx, state.vy) > 0.08) {
+          drawBoldArrow(originX, originY, tipWind.x, tipWind.y, {
+            color: '#2563EB',
+            shaftWidth: 9,
+            headLen: 26,
+            headWidth: 22,
+            haloWidth: 14,
+            dashed: false
+          });
+        }
+
+        // -----------------------------------------------------------------------
+        // E. CENTRAL AIR PARCEL NODE
+        // -----------------------------------------------------------------------
+        ctx.save();
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(originX, originY, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // F. COLLISION-FREE VECTOR LABELS
+        // -----------------------------------------------------------------------
+        const hemiPref = state.hemisphere === 'north' ? 1 : -1;
+        const activeLabels = [
+          {
+            id: 'pgf',
+            title: '氣壓梯度力',
+            sub: `${formatSci(params.aPGF)} m/s²`,
+            color: '#DC2626',
+            tipX: tipPGF.x,
+            tipY: tipPGF.y,
+            shaftWidth: 12,
+            prefSide: -hemiPref
+          }
+        ];
+
+        const corMag = Math.hypot(acc.axCor, acc.ayCor);
+        if (corMag > 1e-6) {
+          activeLabels.push({
+            id: 'cor',
+            title: '科氏力',
+            sub: `${formatSci(corMag)} m/s²`,
+            color: '#059669',
+            tipX: tipCor.x,
+            tipY: tipCor.y,
+            shaftWidth: 12,
+            prefSide: hemiPref
+          });
+        }
+
+        const windSpeed = Math.hypot(state.vx, state.vy);
+        if (windSpeed > 0.25) {
+          activeLabels.push({
+            id: 'wind',
+            title: tipWind.clipped ? '風速向量 (超出邊界)' : '風速向量',
+            sub: `${windSpeed.toFixed(1)} m/s`,
+            color: '#2563EB',
+            tipX: tipWind.x,
+            tipY: tipWind.y,
+            shaftWidth: 14,
+            prefSide: hemiPref
+          });
+        }
+
+        const fricMag = Math.hypot(acc.axFric, acc.ayFric);
+        if (state.mode !== 'aloft' && fricMag > 1e-6) {
+          activeLabels.push({
+            id: 'fric',
+            title: state.mode === 'sea' ? '海上摩擦力' : '陸地摩擦力',
+            sub: `${formatSci(fricMag)} m/s²`,
+            color: '#D97706',
+            tipX: tipFric.x,
+            tipY: tipFric.y,
+            shaftWidth: 10,
+            prefSide: -hemiPref
+          });
+        }
+
+        placeVectorLabels(originX, originY, activeLabels, []);
+
+        // -----------------------------------------------------------------------
+        // G. BOTTOM-RIGHT LINEAR SCALE BAR (SCHEME A)
+        // -----------------------------------------------------------------------
+        drawScaleBar(scaleForce, scaleWind);
+      }
+
+      function drawScaleBar(scaleForce, scaleWind) {
+        const forceUnit = 1.0e-3; // 1.0e-3 m/s^2
+        const windUnit = 10;      // 10 m/s
+        const forceBarPx = Math.max(24, Math.min(90, forceUnit * scaleForce));
+        const windBarPx = Math.max(24, Math.min(90, windUnit * scaleWind));
+
+        const boxW = 166;
+        const boxH = 54;
+        const x = canvasWidth - boxW - 12;
+        const y = canvasHeight - boxH - 12;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, boxW, boxH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '700 11px "JetBrains Mono", monospace';
+        ctx.fillStyle = '#0F172A';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        // Force scale bar
+        const fY = y + 17;
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x + 10, fY);
+        ctx.lineTo(x + 10 + forceBarPx, fY);
+        ctx.stroke();
+        ctx.fillText('1.0e-3 m/s²', x + 16 + forceBarPx, fY);
+
+        // Wind scale bar
+        const wY = y + 37;
+        ctx.strokeStyle = '#2563EB';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(x + 10, wY);
+        ctx.lineTo(x + 10 + windBarPx, wY);
+        ctx.stroke();
+        ctx.fillText('10 m/s', x + 16 + windBarPx, wY);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MAIN ANIMATION LOOP
+      // =========================================================================
+      let lastFrameTime = null;
+
+      function animate(timestamp) {
+        if (lastFrameTime === null) lastFrameTime = timestamp;
+        const elapsedMs = Math.min(timestamp - lastFrameTime, 60); // cap dt on tab switch
+        lastFrameTime = timestamp;
+
+        if (state.isPlaying) {
+          const params = getPhysicsParams();
+          // Scale simulation speed inversely with fMag so low latitudes (5°) animate at comfortable classroom pace
+          // Base reference: at 45°, 1 real second ≈ 2.2 simulation hours
+          const latCompensation = 1.031e-4 / params.fMag;
+          const baseSimSecondsPerRealSec = 7800 * Math.pow(latCompensation, 0.78);
+          const totalDtSim = (elapsedMs / 1000) * baseSimSecondsPerRealSec * state.speedMultiplier;
+
+          // Sub-step RK4 for high numerical accuracy
+          const subSteps = 8;
+          const subDt = totalDtSim / subSteps;
+          for (let i = 0; i < subSteps; i++) {
+            stepRK4(subDt);
+          }
+          updateReadouts();
+        }
+
+        renderCanvas();
+        requestAnimationFrame(animate);
+      }
+
+      // Initialize on Load
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        resetAndReplay();
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
