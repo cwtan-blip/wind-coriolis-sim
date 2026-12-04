@@ -285,6 +285,30 @@
             <span>85° (高緯)</span>
           </div>
         </div>
+
+        <hr class="border-slate-200" />
+
+        <!-- Map Orientation / 360-degree Rotation Control Row -->
+        <div>
+          <div class="flex items-center flex-nowrap gap-2">
+            <label for="rotSlider" class="text-xs font-extrabold text-slate-800 whitespace-nowrap shrink-0">
+              氣壓場旋轉
+            </label>
+            <input id="rotSlider" type="range" min="0" max="360" step="5" value="0"
+              class="bauhaus-slider compact-slider flex-1 min-w-0" />
+            <div class="flex items-center gap-1 shrink-0">
+              <input id="rotInput" type="number" min="0" max="360" step="5" value="0"
+                aria-label="氣壓場旋轉角度"
+                class="w-16 px-1.5 py-0.5 text-right font-mono-num text-xs font-bold bg-white border-2 border-slate-400 rounded-lg focus:outline-none focus:border-blue-600" />
+              <span class="text-xs font-bold text-slate-600 whitespace-nowrap">°</span>
+            </div>
+          </div>
+          <div class="compact-hide-sub flex justify-between text-[10px] font-semibold text-slate-500 px-0.5">
+            <span>0° (上低壓)</span>
+            <span>90° (右低壓) / 180° (下低壓)</span>
+            <span>360°</span>
+          </div>
+        </div>
       </section>
 
       <!-- 4. Playback Controls & Speed Selector -->
@@ -421,7 +445,9 @@
         hemisphere: 'north',    // 'north' | 'south'
         spacingKm: 300,         // 150 to 750 km
         latitude: 45,           // 5 to 85 degrees
+        rotationDeg: 0,         // 0 to 360 degrees clockwise map rotation
         isPlaying: true,
+        isCompleted: false,
         speedMultiplier: 1,
 
         vx: 0,
@@ -443,6 +469,8 @@
       const spacingInput = document.getElementById('spacingInput');
       const latSlider = document.getElementById('latSlider');
       const latInput = document.getElementById('latInput');
+      const rotSlider = document.getElementById('rotSlider');
+      const rotInput = document.getElementById('rotInput');
 
       const modeAloftBtn = document.getElementById('modeAloft');
       const modeSeaBtn = document.getElementById('modeSea');
@@ -527,7 +555,8 @@
           axFric = -kFric * vx;
           ayFric = -kFric * vy;
         } else {
-          const gamma = 0.55 * params.fMag;
+          // Critical damping (gamma = 1.65 * f) prevents overshoot & terminal loops
+          const gamma = 1.65 * params.fMag;
           axDamp = -gamma * (vx - vEqX);
           ayDamp = -gamma * (vy - vEqY);
         }
@@ -544,6 +573,7 @@
       }
 
       function stepRK4(dtSimSec) {
+        if (state.isCompleted) return;
         const params = getPhysicsParams();
 
         const k1 = computeAccelerations(state.vx, state.vy, params);
@@ -567,13 +597,29 @@
         state.vy += (dtSimSec / 6) * (k1.ayTotal + 2 * k2.ayTotal + 2 * k3.ayTotal + k4.ayTotal);
         state.simTimeSec += dtSimSec;
 
+        // Smooth equilibrium snap to prevent micro-loops at the end of trajectory
+        const errMag = Math.hypot(state.vx - params.vEqX, state.vy - params.vEqY);
+        const minInertialTime = 0.8 / params.fMag;
+        if (state.simTimeSec > minInertialTime && errMag < Math.max(0.08, params.vEqMag * 0.008)) {
+          state.vx = params.vEqX;
+          state.vy = params.vEqY;
+          state.isCompleted = true;
+          state.isPlaying = false;
+          updatePlayButtonUI();
+        }
+
         const recordInterval = Math.max(120, 0.045 / params.fMag);
         if (state.simTimeSec - state.lastTrailRecordTime >= recordInterval) {
-          state.trail.push({ vx: state.vx, vy: state.vy });
-          state.lastTrailRecordTime = state.simTimeSec;
-          if (state.trail.length > 420) {
-            state.trail.shift();
+          const lastPt = state.trail[state.trail.length - 1];
+          const movedDist = lastPt ? Math.hypot(state.vx - lastPt.vx, state.vy - lastPt.vy) : 999;
+          // Only record a new trail point if the wind vector actually moved noticeably
+          if (movedDist > Math.max(0.05, params.vEqMag * 0.005)) {
+            state.trail.push({ vx: state.vx, vy: state.vy });
+            if (state.trail.length > 420) {
+              state.trail.shift();
+            }
           }
+          state.lastTrailRecordTime = state.simTimeSec;
         }
       }
 
@@ -586,6 +632,7 @@
         state.simTimeSec = 0;
         state.trail = [{ vx: 0, vy: 0 }];
         state.lastTrailRecordTime = 0;
+        state.isCompleted = false;
         state.isPlaying = true;
         updatePlayButtonUI();
         updateReadouts();
@@ -596,6 +643,7 @@
         state.vx = params.vEqX;
         state.vy = params.vEqY;
         state.simTimeSec = Math.round((4.5 / params.fMag) / 360) * 360;
+        state.isCompleted = true;
         state.isPlaying = false;
         updatePlayButtonUI();
         updateReadouts();
@@ -607,6 +655,11 @@
           btnPlayPause.classList.remove('bg-emerald-600', 'hover:bg-emerald-500');
           btnPlayPause.classList.add('bg-blue-600', 'hover:bg-blue-500');
           statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0';
+        } else if (state.isCompleted) {
+          btnPlayPause.textContent = '↺ 重新播放';
+          btnPlayPause.classList.remove('bg-blue-600', 'hover:bg-blue-500');
+          btnPlayPause.classList.add('bg-emerald-600', 'hover:bg-emerald-500');
+          statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0';
         } else {
           btnPlayPause.textContent = '▶ 繼續播放';
           btnPlayPause.classList.remove('bg-blue-600', 'hover:bg-blue-500');
@@ -700,6 +753,27 @@
         resetAndReplay();
       });
 
+      // Bind 360-Degree Map Rotation Controls (Rotates view live without resetting simulation)
+      rotSlider.addEventListener('input', (e) => {
+        const val = ((parseInt(e.target.value, 10) || 0) % 360 + 360) % 360 === 0 && parseInt(e.target.value, 10) === 360
+          ? 360
+          : clamp(parseInt(e.target.value, 10) || 0, 0, 360);
+        state.rotationDeg = val;
+        rotInput.value = val;
+        updateReadouts();
+        renderCanvas();
+      });
+
+      rotInput.addEventListener('change', (e) => {
+        const raw = parseInt(e.target.value, 10) || 0;
+        const val = raw === 360 ? 360 : ((raw % 360) + 360) % 360;
+        state.rotationDeg = val;
+        rotSlider.value = val;
+        rotInput.value = val;
+        updateReadouts();
+        renderCanvas();
+      });
+
       // Mode & Hemisphere Buttons
       modeAloftBtn.addEventListener('click', () => setMode('aloft'));
       modeSeaBtn.addEventListener('click', () => setMode('sea'));
@@ -709,6 +783,10 @@
 
       // Playback Buttons
       btnPlayPause.addEventListener('click', () => {
+        if (state.isCompleted) {
+          resetAndReplay();
+          return;
+        }
         state.isPlaying = !state.isPlaying;
         updatePlayButtonUI();
       });
@@ -758,8 +836,10 @@
       function getCompassDirection(vx, vy) {
         const speed = Math.hypot(vx, vy);
         if (speed < 0.15) return '靜風';
-        const vecDeg = (Math.atan2(vy, vx) * 180) / Math.PI;
-        const fromDeg = (270 - vecDeg + 360) % 360;
+        // Account for clockwise map rotationDeg in compass wind direction
+        const baseVecDeg = (Math.atan2(vy, vx) * 180) / Math.PI;
+        const rotatedVecDeg = baseVecDeg - state.rotationDeg;
+        const fromDeg = (270 - rotatedVecDeg + 360 * 2) % 360;
         const dirs = ['北風', '東北風', '東風', '東南風', '南風', '西南風', '西風', '西北風'];
         const idx = Math.round(fromDeg / 45) % 8;
         return dirs[idx];
@@ -1084,48 +1164,88 @@
         // Safe maximum radius inside canvas so downward Coriolis & upward PGF never clip
         const safeRadius = Math.min(canvasWidth * 0.40, canvasHeight * 0.34);
 
+        // Clockwise rotation angle in radians for visual coordinate transformation
+        const rotRad = (state.rotationDeg * Math.PI) / 180;
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+
+        // Rotate a local canvas offset (dx, dy) clockwise by rotRad around (originX, originY)
+        const rotateOffset = (dx, dy) => ({
+          x: originX + dx * cosR - dy * sinR,
+          y: originY + dx * sinR + dy * cosR
+        });
+
         // -----------------------------------------------------------------------
-        // A. DRAW HORIZONTAL ISOBARS (Spacing visually reflects state.spacingKm)
+        // A. DRAW ROTATED ISOBARS & HIGH/LOW PRESSURE BADGES
         // -----------------------------------------------------------------------
-        // Map spacingKm [150..750] to visual pixel gap linearly
         const pxPer100Km = Math.max(13, Math.min(18, canvasHeight / 34));
         const isobarGapPx = (state.spacingKm / 100) * pxPer100Km;
+        const diagLen = Math.hypot(canvasWidth, canvasHeight);
 
         ctx.save();
-        const maxLines = Math.ceil(canvasHeight / isobarGapPx) + 2;
+        ctx.translate(originX, originY);
+        ctx.rotate(rotRad);
+
+        const maxLines = Math.ceil(diagLen / isobarGapPx) + 2;
         const basePressure = 1012; // hPa at center line
 
         for (let i = -maxLines; i <= maxLines; i++) {
-          const y = originY + i * isobarGapPx;
-          if (y < -20 || y > canvasHeight + 20) continue;
-
-          // Top = Low Pressure (-4 hPa per step upward), Bottom = High Pressure (+4 hPa per step downward)
+          const localY = i * isobarGapPx;
           const pressure = basePressure + i * 4;
 
           ctx.strokeStyle = i === 0 ? '#94A3B8' : '#CBD5E1';
           ctx.lineWidth = i === 0 ? 2.2 : 1.6;
           ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(canvasWidth, y);
+          ctx.moveTo(-diagLen, localY);
+          ctx.lineTo(diagLen, localY);
           ctx.stroke();
 
-          // Isobar Pressure Label on left edge
-          if (y > 22 && y < canvasHeight - 54) {
+          // Isobar pressure label along the line (kept upright if upside-down)
+          const labelAnchor = rotateOffset(-Math.min(canvasWidth * 0.42, canvasHeight * 0.38), localY);
+          if (
+            labelAnchor.x > 36 &&
+            labelAnchor.x < canvasWidth - 36 &&
+            labelAnchor.y > 24 &&
+            labelAnchor.y < canvasHeight - 58
+          ) {
+            ctx.save();
+            ctx.translate(labelAnchor.x - originX, labelAnchor.y - originY);
+            // Unrotate around local point? Easier: draw after restoring transform!
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+
+        // Draw upright Isobar Pressure Labels & H/L Badges in screen space
+        ctx.save();
+        for (let i = -maxLines; i <= maxLines; i++) {
+          const localY = i * isobarGapPx;
+          const pressure = basePressure + i * 4;
+          const labelPos = rotateOffset(-safeRadius * 0.92, localY);
+          if (
+            labelPos.x > 34 &&
+            labelPos.x < canvasWidth - 34 &&
+            labelPos.y > 20 &&
+            labelPos.y < canvasHeight - 54
+          ) {
             ctx.font = '700 11px "JetBrains Mono", monospace';
             ctx.fillStyle = '#64748B';
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText(`${pressure} hPa`, 10, y - 3);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`${pressure} hPa`, labelPos.x, labelPos.y - 8);
           }
         }
 
-        // High (H) and Low (L) Pressure Center Badges
-        // Top: Low Pressure (L)
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        // Low Pressure Badge (positioned along PGF direction beyond safeRadius)
+        const lowRaw = rotateOffset(0, -safeRadius - 34);
+        const lowX = clamp(lowRaw.x, 82, canvasWidth - 82);
+        const lowY = clamp(lowRaw.y, 20, canvasHeight - 66);
+
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
         ctx.strokeStyle = '#DC2626';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(originX - 72, 10, 144, 24, 12);
+        ctx.roundRect(lowX - 72, lowY - 12, 144, 24, 12);
         ctx.fill();
         ctx.stroke();
 
@@ -1133,19 +1253,22 @@
         ctx.fillStyle = '#B91C1C';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('L 低氣壓區 (Low)', originX, 22);
+        ctx.fillText('L 低氣壓區 (Low)', lowX, lowY);
 
-        // Bottom: High Pressure (H)
-        const highBadgeY = canvasHeight - 36;
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.12)';
+        // High Pressure Badge (positioned opposite PGF direction beyond safeRadius)
+        const highRaw = rotateOffset(0, safeRadius + 34);
+        const highX = clamp(highRaw.x, 82, canvasWidth - 82);
+        const highY = clamp(highRaw.y, 20, canvasHeight - 66);
+
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.14)';
         ctx.strokeStyle = '#2563EB';
         ctx.beginPath();
-        ctx.roundRect(originX - 72, highBadgeY, 144, 24, 12);
+        ctx.roundRect(highX - 72, highY - 12, 144, 24, 12);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = '#1D4ED8';
-        ctx.fillText('H 高氣壓區 (High)', originX, highBadgeY + 12);
+        ctx.fillText('H 高氣壓區 (High)', highX, highY);
         ctx.restore();
 
         // -----------------------------------------------------------------------
@@ -1155,20 +1278,21 @@
         const scaleForce = safeRadius / A_MAX_REF; // px per (m/s^2)
 
         // 2. Wind Velocity Scale: strict linear scale anchored to mid-latitude full-scale reference
-        // so 45° winds are prominent and clear; cap tip at canvas edge only at extreme <10° low latitudes
         const windMaxPx = safeRadius * 1.15;
         const scaleWind = windMaxPx / V_MAX_REF; // px per (m/s)
 
-        // Helper: convert physical vector (vx, vy) where +y is UP into canvas coordinates (+y is DOWN)
-        const toCanvasTip = (px, py, scale) => ({
-          x: originX + px * scale,
-          y: originY - py * scale
-        });
+        // Helper: convert physical vector (px, py) into rotated canvas coordinates
+        const toCanvasTip = (px, py, scale) => {
+          const localDx = px * scale;
+          const localDy = -py * scale;
+          return rotateOffset(localDx, localDy);
+        };
 
-        // Clamped helper for wind vector tip so extreme low-latitude (<10°) winds stay visible inside canvas
+        // Clamped helper for rotated wind vector tip so extreme low-latitude (<10°) winds stay visible inside canvas
         const toClampedWindTip = (vx, vy, scale) => {
-          const rawX = originX + vx * scale;
-          const rawY = originY - vy * scale;
+          const pt = rotateOffset(vx * scale, -vy * scale);
+          const rawX = pt.x;
+          const rawY = pt.y;
           const pad = 28;
           const maxLeft = pad;
           const maxRight = canvasWidth - pad;
@@ -1419,19 +1543,19 @@
         if (lastFrameTime === null) lastFrameTime = timestamp;
         const elapsedMs = Math.min(timestamp - lastFrameTime, 60); // cap dt on tab switch
         lastFrameTime = timestamp;
-
-        if (state.isPlaying) {
+        if (state.isPlaying && !state.isCompleted) {
           const params = getPhysicsParams();
           // Scale simulation speed inversely with fMag so low latitudes (5°) animate at comfortable classroom pace
-          // Base reference: at 45°, 1 real second ≈ 2.2 simulation hours
+          // Base reference: at 45°, 1 real second ≈ 3.5 simulation hours (~2.5–3s to reach equilibrium)
           const latCompensation = 1.031e-4 / params.fMag;
-          const baseSimSecondsPerRealSec = 7800 * Math.pow(latCompensation, 0.78);
+          const baseSimSecondsPerRealSec = 12600 * Math.pow(latCompensation, 0.82);
           const totalDtSim = (elapsedMs / 1000) * baseSimSecondsPerRealSec * state.speedMultiplier;
 
           // Sub-step RK4 for high numerical accuracy
           const subSteps = 8;
           const subDt = totalDtSim / subSteps;
           for (let i = 0; i < subSteps; i++) {
+            if (state.isCompleted) break;
             stepRK4(subDt);
           }
           updateReadouts();
